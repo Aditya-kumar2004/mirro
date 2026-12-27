@@ -61,8 +61,8 @@ function getFrontendUrl(): string {
   return raw.replace(/\/+$/, '')
 }
 
-function isResendConfigured(): boolean {
-  return Boolean(process.env.RESEND_API_KEY?.trim())
+function isGasConfigured(): boolean {
+  return Boolean(process.env.GAS_EMAIL_WEBHOOK_URL?.trim())
 }
 
 function buildMirroEmailShell({
@@ -73,7 +73,7 @@ function buildMirroEmailShell({
 }: EmailShellOptions): string {
   const frontendUrl = getFrontendUrl()
   const usePublicLogoUrl =
-    isResendConfigured() && frontendUrl.startsWith('https://')
+    isGasConfigured() && frontendUrl.startsWith('https://')
   const hasLocalLogo = fs.existsSync(LOGO_PATH)
 
   const logoHtml = usePublicLogoUrl
@@ -150,43 +150,66 @@ function buildMirroEmailShell({
 </html>`
 }
 
-async function sendViaResend(to: string, subject: string, html: string) {
-  const apiKey = process.env.RESEND_API_KEY?.trim()
-  const fromEmail =
-    process.env.RESEND_FROM_EMAIL?.trim() || 'onboarding@resend.dev'
-  const fromName = process.env.RESEND_FROM_NAME?.trim() || 'Mirro'
+async function sendViaGoogleAppsScript(
+  to: string,
+  subject: string,
+  html: string
+) {
+  const webhookUrl = process.env.GAS_EMAIL_WEBHOOK_URL?.trim()
+  const secret = process.env.GAS_EMAIL_SECRET?.trim() || ''
+  const fromName = process.env.GAS_EMAIL_FROM_NAME?.trim() || 'Mirro'
 
-  if (!apiKey) {
-    throw new Error('RESEND_API_KEY is missing.')
+  if (!webhookUrl) {
+    throw new Error('GAS_EMAIL_WEBHOOK_URL is missing.')
   }
 
-  const response = await fetch('https://api.resend.com/emails', {
+  const response = await fetch(webhookUrl, {
     method: 'POST',
+    redirect: 'follow',
     headers: {
-      Authorization: `Bearer ${apiKey}`,
       'Content-Type': 'application/json',
     },
     body: JSON.stringify({
-      from: `${fromName} <${fromEmail}>`,
-      to: [to],
+      secret,
+      to,
       subject,
       html,
+      fromName,
     }),
   })
 
+  const responseText = await response.text().catch(() => '')
+
   if (!response.ok) {
-    const errorText = await response.text().catch(() => '')
     throw new Error(
-      `Resend API error (${response.status}): ${errorText || response.statusText}`
+      `Google Apps Script email error (${response.status}): ${responseText || response.statusText}`
     )
   }
 
-  console.log(`📧 [email] Sent via Resend HTTPS API to ${to} (${subject})`)
+  if (responseText) {
+    try {
+      const parsed = JSON.parse(responseText) as { ok?: boolean; error?: string }
+      if (parsed.ok === false) {
+        throw new Error(
+          `Google Apps Script email error: ${parsed.error || 'Unknown error'}`
+        )
+      }
+    } catch (err) {
+      if (err instanceof SyntaxError) {
+        throw new Error(
+          'Google Apps Script returned a non-JSON response. Make sure the Web App access is set to "Anyone".'
+        )
+      }
+      throw err
+    }
+  }
+
+  console.log(`📧 [email] Sent via Google Apps Script to ${to} (${subject})`)
 }
 
 async function sendEmail(to: string, subject: string, html: string, logNote: string) {
-  if (isResendConfigured()) {
-    await sendViaResend(to, subject, html)
+  if (isGasConfigured()) {
+    await sendViaGoogleAppsScript(to, subject, html)
     return
   }
 
@@ -197,7 +220,7 @@ async function sendEmail(to: string, subject: string, html: string, logNote: str
     console.log(`📧 [DEV EMAIL] To: ${to}`)
     console.log(`   Subject: ${subject}`)
     console.log(`   ${logNote}`)
-    console.log('   (Set RESEND_API_KEY or SMTP_* in backend/.env to send real emails)')
+    console.log('   (Set GAS_EMAIL_WEBHOOK_URL or SMTP_* in backend/.env to send real emails)')
     console.log('------------------------------------------------')
     return
   }

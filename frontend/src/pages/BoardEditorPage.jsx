@@ -1240,6 +1240,7 @@ function BoardEditorPage() {
 
           <Tldraw
             hideUi
+            licenseKey={import.meta.env.VITE_TLDRAW_LICENSE_KEY || undefined}
             persistenceKey={`mirro-board-${board.id}`}
             onMount={handleMount}
           />

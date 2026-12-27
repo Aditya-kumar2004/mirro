@@ -307,12 +307,12 @@ Open **`http://localhost:5173`** in Chrome!
 
 ## Verified Tests Summary
 
-- **Phase 4 Realtime & 10-editor sync:** `17/17` passed (2-instance Redis Pub/Sub verified)
+- **Realtime Collaboration & 10-editor sync:** `17/17` passed (2-instance Redis Pub/Sub verified)
 - **Per-user Undo/Redo isolation:** `9/9` passed
 - **RBAC Security & Hardening:** `19/19` & `15/15` passed
-- **Phase 5 Persistence & 2,000-object benchmark:** `2,000` objects loaded in `19.36ms` (`208 KB`)
+- **Persistence & 2,000-object benchmark:** `2,000` objects loaded in `19.36ms` (`208 KB`)
 - **Live Board Chat & Notifications:** `6/6` passed
-- **Phase 6 AI Facilitator (RBAC + live Gemini):** `15/15` passed + live Diagram, Clustering & Summary verified in Chrome
+- **AI Facilitator (RBAC + live Gemini):** `15/15` passed + live Diagram, Clustering & Summary verified in Chrome
 - **Onboarding Tours API & DB:** `9/9` passed
 - **Notification Preferences API & enforcement:** `11/11` passed
 - **Board Export (PNG / SVG / PDF helpers):** `7/7` passed

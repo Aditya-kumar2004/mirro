@@ -17,13 +17,20 @@
 </p>
 
 <p align="center">
+  <a href="https://mirroboard.vercel.app" target="_blank">
+    <img src="https://img.shields.io/badge/Live%20Demo-mirroboard.vercel.app-1F4D3A?style=for-the-badge&logo=vercel" alt="Live Demo" />
+  </a>
+</p>
+
+<p align="center">
   <a href="#features-at-a-glance">Features</a> •
   <a href="#ai-facilitator">AI Facilitator</a> •
   <a href="#team-roles--permissions">Roles</a> •
   <a href="#how-it-works">Architecture</a> •
-  <a href="#how-to-run-locally-windows">Setup</a> •
+  <a href="#how-to-run-locally-windows">Local Setup</a> •
+  <a href="#production-deployment-guide-0month-cloud-stack">Deployment</a> •
   <a href="#api-overview">APIs</a> •
-  <a href="#database-tables">Database</a>
+  <a href="#database-tables-postgresql">Database</a>
 </p>
 
 ---
@@ -53,7 +60,7 @@ Instead of losing ideas across screenshots and scattered chats, Mirro brings eve
 - Login with **JWT authentication** + **SVG CAPTCHA** (auto-refreshes every 30 seconds).
 - Complete **Forgot / Reset Password** flow.
 - Passwords securely hashed with **bcrypt**.
-- Branded HTML emails sent via SMTP with inline Mirro logo (welcome, OTP, password reset, and workspace invitations).
+- Branded HTML emails (welcome, OTP, password reset, and workspace invitations) with the Mirro logo — sent via **Google Apps Script HTTPS Webhook** in production (works on Render's free tier without SMTP blocking and delivers to any user's email) and **SMTP** as a fallback for local development.
 
 ### 3. Dashboard & Smart Navigation
 - **Live PostgreSQL stats:** Workspaces, Boards, Memberships, and real **AI Actions Used**.
@@ -321,94 +328,120 @@ Open **`http://localhost:5173`** in Chrome!
 
 ---
 
-## Production Deployment Guide (Vercel + Render)
+## Production Deployment Guide ($0/month Cloud Stack)
 
-Mirro is ready to deploy on **Vercel** (frontend) + **Render** (backend, realtime server, AI worker, PostgreSQL, and Redis).
+Mirro is deployed live on a **$0/month cloud stack** using **Vercel**, **Render**, **Neon PostgreSQL**, and **Google Apps Script** for email delivery.
+
+- **Live App:** https://mirroboard.vercel.app
+
+| Service | Host | Plan | Purpose |
+| :--- | :--- | :--- | :--- |
+| **Frontend** (`frontend/`) | **Vercel** | Hobby (Free) | React + Vite + tldraw SPA |
+| **Backend API** (`backend/`) | **Render Web Service** (Docker) | Free | REST API, JWT auth, RBAC, email webhook |
+| **Realtime Server** (`realtime/`) | **Render Web Service** (Docker) | Free | Yjs WebSocket sync, Redis Pub/Sub, snapshots |
+| **AI Worker** (`ai-worker/`) | **Render Web Service** (Docker) | Free (`HEALTH_PORT=10000`) | BullMQ worker calling Gemini AI |
+| **PostgreSQL** | **Neon** | Free (Never expires) | Serverless database for all saved data |
+| **Redis** | **Render Key Value** | Free | Pub/Sub & BullMQ AI job queue |
+| **Email Delivery** | **Google Apps Script Web App** | Free (HTTPS port `443`) | Sends OTP, welcome & invite emails to any user |
 
 > **Note:** `docker-compose.yml` is for **local development and integration testing only**. Vercel deploys `frontend/` directly with Vite.
 
-### A. Push Clean Code to GitHub
-1. Confirm no `.env` or `node_modules/` files are tracked (`git ls-files | grep '\.env$'`).
-2. Push your approved branch to GitHub (`git push origin main`).
+### Step 1: Set Up Database & Redis
+1. **Neon PostgreSQL** — Create a free project on [neon.tech](https://neon.tech) in the same region as Render (e.g., `Singapore`).
+   - Copy the **PostgreSQL connection string** (`DATABASE_URL`). Production services automatically enable SSL.
+2. **Render Key Value (Redis)** — Create a free Key Value instance on [render.com](https://render.com) in the same region.
+   - Copy the **Internal Redis URL** (`REDIS_URL`).
 
-### B. Deploy PostgreSQL & Redis (Render)
-1. **Render PostgreSQL** — Create a new PostgreSQL database (same region as your services, e.g., `Singapore` or `Oregon`).
-   - Copy its **Internal Database URL** (used by Backend, Realtime, and AI Worker).
-2. **Render Key Value (Redis)** — Create a Render Key Value / managed Redis instance in the same region (or Upstash Redis if using an external provider).
-   - Copy its **Internal Redis URL** (`redis://...` or `rediss://...`).
+### Step 2: Set Up Free Email Webhook (Google Apps Script)
+Because Render's free tier blocks outbound SMTP ports (`25`, `465`, `587`), Mirro sends branded HTML emails over **HTTPS (port `443`)** through a free Google Apps Script Web App:
+1. Open [script.google.com](https://script.google.com) → **New project**.
+2. Paste a `doPost(e)` handler that checks a random `SECRET` and forwards `{ to, subject, html, fromName }` to `MailApp.sendEmail(...)`.
+3. Click **Deploy → New deployment → Web app**:
+   - **Execute as:** `Me`
+   - **Who has access:** **`Anyone`** *(required so Render doesn't get `403 Access Denied`)*
+4. Authorize access and copy the **Web app URL** (ends with `/exec`).
+5. Generate a separate random secret for `GAS_EMAIL_SECRET` (do **not** reuse `JWT_SECRET`):
+   ```powershell
+   node -e "console.log(require('crypto').randomBytes(24).toString('hex'))"
+   ```
 
-### C. Deploy Backend API (Render Web Service)
+### Step 3: Deploy Backend API (`mirro-backend` on Render)
+- **Service Type:** Web Service (**Docker**)
 - **Root Directory:** `backend`
-- **Build Command:** `npm ci`
-- **Start Command:** `npm start`
 - **Health Check Path:** `/api/health`
 - **Environment Variables:**
   | Variable | Value |
   | :--- | :--- |
   | `NODE_ENV` | `production` |
-  | `DATABASE_URL` | Render PostgreSQL **Internal Database URL** |
+  | `DATABASE_URL` | Neon PostgreSQL connection string |
   | `REDIS_URL` | Render Redis **Internal URL** |
-  | `JWT_SECRET` | Strong random secret *(save it — Realtime needs the exact same value)* |
-  | `FRONTEND_URL` | `https://your-app.vercel.app` *(comma-separated if multiple)* |
-  | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASSWORD` | Your SMTP credentials |
+  | `JWT_SECRET` | Strong random secret *(must match Realtime)* |
+  | `FRONTEND_URL` | `https://mirroboard.vercel.app` *(no trailing `/`)* |
+  | `GAS_EMAIL_WEBHOOK_URL` | Google Apps Script `/exec` URL |
+  | `GAS_EMAIL_SECRET` | Same secret set in `Code.gs` |
+  | `GAS_EMAIL_FROM_NAME` | `Mirro` |
   | `ENABLE_EVAL_HOOKS` | `false` *(keep `false` in production)* |
-  | `REALTIME_HTTP_URL` | Optional internal URL of Realtime service *(only if `ENABLE_EVAL_HOOKS=true`)* |
 
-*(Tables are created automatically on startup by `initDatabase()` in `backend/src/db.ts`.)*
+*(All PostgreSQL tables are created automatically on startup by `initDatabase()` in `backend/src/db.ts`.)*
 
-### D. Deploy Realtime Yjs Server (Render Web Service)
+### Step 4: Deploy Realtime Yjs Server (`mirro-realtime` on Render)
+- **Service Type:** Web Service (**Docker**)
 - **Root Directory:** `realtime`
-- **Build Command:** `npm ci`
-- **Start Command:** `npm start`
 - **Health Check Path:** `/health`
 - **Environment Variables:**
   | Variable | Value |
   | :--- | :--- |
   | `NODE_ENV` | `production` |
-  | `DATABASE_URL` | Same Render PostgreSQL **Internal Database URL** |
+  | `DATABASE_URL` | Same Neon PostgreSQL connection string |
   | `REDIS_URL` | Same Render Redis **Internal URL** |
   | `JWT_SECRET` | Exact same `JWT_SECRET` as Backend |
-  | `FRONTEND_URL` | `https://your-app.vercel.app` |
+  | `FRONTEND_URL` | `https://mirroboard.vercel.app` *(no trailing `/`)* |
   | `ENABLE_EVAL_HOOKS` | `false` |
 
-### E. Deploy AI Worker (Render Background Worker)
+### Step 5: Deploy AI Worker (`mirro-ai-worker` on Render — Free Tier)
+Deploy as a **Web Service (Docker)** with `HEALTH_PORT=10000` (instead of a paid `$7/mo` Background Worker):
 - **Root Directory:** `ai-worker`
-- **Build Command:** `npm ci`
-- **Start Command:** `npm start`
 - **Environment Variables:**
   | Variable | Value |
   | :--- | :--- |
   | `NODE_ENV` | `production` |
-  | `DATABASE_URL` | Same Render PostgreSQL **Internal Database URL** |
+  | `HEALTH_PORT` | `10000` *(exposes `/health` so Render free tier stays live)* |
+  | `DATABASE_URL` | Same Neon PostgreSQL connection string |
   | `REDIS_URL` | Same Render Redis **Internal URL** |
   | `LLM_PROVIDER` | `gemini` *(or `openai`)* |
   | `LLM_MODEL` | `gemini-3.5-flash-lite` |
   | `GEMINI_API_KEY` *(or `LLM_API_KEY`)* | Your real API key *(never expose in Vercel!)* |
 
-### F. Deploy Frontend (Vercel)
-1. Import your GitHub repository in **Vercel**.
+### Step 6: Deploy Frontend (Vercel)
+1. Import your GitHub repository in **Vercel** (select **Import single project → `frontend (Vite)`**).
 2. Set:
    - **Root Directory:** `frontend`
    - **Framework Preset:** `Vite`
    - **Build Command:** `npm run build`
    - **Output Directory:** `dist`
-3. Add **Environment Variables** (public only — **no secrets**):
+3. Get a free **tldraw SDK license key** from [tldraw.dev/get-a-license/trial](https://tldraw.dev/get-a-license/trial) for your domain (`https://mirroboard.vercel.app`). *(Required by tldraw v5 on non-localhost production domains — without it, the canvas stays blank.)*
+4. Add **Environment Variables** (all public **Config** values — **no secrets**):
    - `VITE_API_URL` = `https://<your-backend>.onrender.com/api`
    - `VITE_REALTIME_URL` = `wss://<your-realtime>.onrender.com`
-4. Deploy! (`frontend/vercel.json` ensures refreshing nested routes like `/boards/12` or `/invitations/...` works without 404.)
+   - `VITE_TLDRAW_LICENSE_KEY` = *(your tldraw license key)*
+5. Deploy! (`frontend/vercel.json` ensures refreshing nested routes like `/boards/1` works without 404.)
 
-### G. Connect Services & Verify
-1. Copy your live Vercel URL (`https://your-app.vercel.app`) back into `FRONTEND_URL` on both **Backend** and **Realtime** on Render, then redeploy them.
+### Step 7: Connect Services & Verify
+1. Confirm `FRONTEND_URL` on **both** `mirro-backend` and `mirro-realtime` matches your exact Vercel URL (`https://mirroboard.vercel.app`, with **no trailing slash**).
 2. Check health endpoints:
-   - `https://<your-backend>.onrender.com/api/health` → `{"status":"ok","database":"connected"}`
+   - `https://<your-backend>.onrender.com/api/health` → `{"status":"ok","database":"connected","evalHooksEnabled":false}`
    - `https://<your-realtime>.onrender.com/health` → `{"ok":true,"redisConnected":true}`
-3. Run a full end-to-end check: Register + OTP email → Login → Create workspace & board → Open in 2 browsers for live cursors & sync → Run AI Facilitator → Test Notification Preferences & PNG/SVG/PDF Export → Confirm `POST /api/eval/session` returns `404`.
+3. Run a full end-to-end check: Register with **any** email + receive OTP → Login → Create workspace & board → Verify dot-grid, sticky notes & custom cursor render → Open in 2 browsers for live sync & chat → Run AI Facilitator → Test Notification Preferences & PNG/SVG/PDF Export → Confirm `POST /api/eval/session` returns `404`.
 
 ### Local Full-Stack Docker Compose (Optional)
 ```powershell
 docker compose up --build
 ```
 Starts **PostgreSQL**, **Redis**, **Backend (`:5000`)**, **Realtime (`:1234`)**, **AI Worker**, and **Frontend (`:5173`)** with persistent volumes and health checks.
+
+### Useful Cloud Notes
+- **Render free-tier cold start:** Idle services sleep after 15 minutes and take ~50 seconds to wake up on the first request.
+- **Keep secrets safe:** Never put real keys or webhook secrets in `.env.example` or frontend `VITE_` variables. Use `.env` (gitignored) locally and platform Environment settings in production.
 
 ---
 

@@ -56,16 +56,31 @@ interface EmailShellOptions {
   bodyHtml: string
 }
 
+function getFrontendUrl(): string {
+  const raw = process.env.FRONTEND_URL?.split(',')[0]?.trim() || 'http://localhost:5173'
+  return raw.replace(/\/+$/, '')
+}
+
+function isResendConfigured(): boolean {
+  return Boolean(process.env.RESEND_API_KEY?.trim())
+}
+
 function buildMirroEmailShell({
   eyebrow,
   heading,
   preheader,
   bodyHtml,
 }: EmailShellOptions): string {
-  const hasLogo = fs.existsSync(LOGO_PATH)
-  const logoHtml = hasLogo
-    ? `<img src="cid:mirro-logo" alt="Mirro" width="140" style="display:block; height:auto; max-width:140px; border:0;" />`
-    : `<span style="font-family:Georgia,serif; font-size:26px; font-weight:700; color:#1F4D3A;">Mirro</span>`
+  const frontendUrl = getFrontendUrl()
+  const usePublicLogoUrl =
+    isResendConfigured() && frontendUrl.startsWith('https://')
+  const hasLocalLogo = fs.existsSync(LOGO_PATH)
+
+  const logoHtml = usePublicLogoUrl
+    ? `<img src="${frontendUrl}/images/mirro-logo.png" alt="Mirro" width="140" style="display:block; height:auto; max-width:140px; border:0;" />`
+    : hasLocalLogo
+      ? `<img src="cid:mirro-logo" alt="Mirro" width="140" style="display:block; height:auto; max-width:140px; border:0;" />`
+      : `<span style="font-family:Georgia,serif; font-size:26px; font-weight:700; color:#1F4D3A;">Mirro</span>`
 
   return `<!doctype html>
 <html lang="en">
@@ -135,7 +150,46 @@ function buildMirroEmailShell({
 </html>`
 }
 
+async function sendViaResend(to: string, subject: string, html: string) {
+  const apiKey = process.env.RESEND_API_KEY?.trim()
+  const fromEmail =
+    process.env.RESEND_FROM_EMAIL?.trim() || 'onboarding@resend.dev'
+  const fromName = process.env.RESEND_FROM_NAME?.trim() || 'Mirro'
+
+  if (!apiKey) {
+    throw new Error('RESEND_API_KEY is missing.')
+  }
+
+  const response = await fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${apiKey}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      from: `${fromName} <${fromEmail}>`,
+      to: [to],
+      subject,
+      html,
+    }),
+  })
+
+  if (!response.ok) {
+    const errorText = await response.text().catch(() => '')
+    throw new Error(
+      `Resend API error (${response.status}): ${errorText || response.statusText}`
+    )
+  }
+
+  console.log(`📧 [email] Sent via Resend HTTPS API to ${to} (${subject})`)
+}
+
 async function sendEmail(to: string, subject: string, html: string, logNote: string) {
+  if (isResendConfigured()) {
+    await sendViaResend(to, subject, html)
+    return
+  }
+
   const transporter = getTransporter()
 
   if (!transporter) {
@@ -143,7 +197,7 @@ async function sendEmail(to: string, subject: string, html: string, logNote: str
     console.log(`📧 [DEV EMAIL] To: ${to}`)
     console.log(`   Subject: ${subject}`)
     console.log(`   ${logNote}`)
-    console.log('   (Set SMTP_* in backend/.env to send real emails)')
+    console.log('   (Set RESEND_API_KEY or SMTP_* in backend/.env to send real emails)')
     console.log('------------------------------------------------')
     return
   }
@@ -155,11 +209,12 @@ async function sendEmail(to: string, subject: string, html: string, logNote: str
     html,
     attachments: getLogoAttachment(),
   })
+  console.log(`📧 [email] Sent via SMTP to ${to} (${subject})`)
 }
 
 // 1. Newsletter / Footer Subscribe Greeting Email
 export async function sendSubscribeWelcomeEmail(to: string) {
-  const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173'
+  const frontendUrl = getFrontendUrl()
   const subject = 'Welcome to Mirro updates — thanks for subscribing!'
   const bodyHtml = `
     <p style="margin:0 0 16px; font-size:15px; line-height:1.65; color:#3F3F3A;">
@@ -278,7 +333,7 @@ export async function sendOtpEmail(
 
 // 4. Account Created Successfully Welcome Email (sent right after OTP verification)
 export async function sendAccountWelcomeEmail(to: string, firstName: string) {
-  const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173'
+  const frontendUrl = getFrontendUrl()
   const safeName = firstName.trim() || 'there'
   const subject = `Welcome to Mirro, ${safeName}! Your account is ready`
 
@@ -352,7 +407,7 @@ export async function sendWorkspaceInvitationEmail(params: {
   role: string
   token: string
 }) {
-  const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:5173'
+  const frontendUrl = getFrontendUrl()
   const acceptUrl = `${frontendUrl}/invitations/${encodeURIComponent(params.token)}`
   const safeInviter = escapeHtml(params.inviterName || 'A teammate')
   const safeInviterEmail = escapeHtml(params.inviterEmail)

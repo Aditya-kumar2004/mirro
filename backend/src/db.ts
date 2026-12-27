@@ -4,8 +4,18 @@ import dotenv from 'dotenv'
 
 dotenv.config()
 
+const databaseUrl = process.env.DATABASE_URL || ''
+const needsSsl =
+  process.env.DATABASE_SSL === 'true' ||
+  (process.env.NODE_ENV === 'production' &&
+    Boolean(databaseUrl) &&
+    !databaseUrl.includes('localhost') &&
+    !databaseUrl.includes('127.0.0.1') &&
+    !databaseUrl.includes('@postgres:'))
+
 export const db = new Pool({
-  connectionString: process.env.DATABASE_URL,
+  connectionString: databaseUrl,
+  ...(needsSsl ? { ssl: { rejectUnauthorized: false } } : {}),
 })
 
 // Creates required tables automatically if they do not exist yet

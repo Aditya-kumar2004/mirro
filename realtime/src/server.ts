@@ -128,6 +128,20 @@ const server = http.createServer(async (req, res) => {
 const wss = new WebSocketServer({ noServer: true })
 
 server.on('upgrade', async (req, socket, head) => {
+  // Enforce Origin allowlist for browser connections in production when FRONTEND_URL is set
+  const origin = req.headers.origin
+  if (
+    origin &&
+    config.allowedOrigins.length > 0 &&
+    !config.allowedOrigins.includes(origin.replace(/\/+$/, ''))
+  ) {
+    socket.write(
+      `HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\n\r\nOrigin not allowed`
+    )
+    socket.destroy()
+    return
+  }
+
   try {
     const clientInfo = await authenticateWsRequest(req.url)
     wss.handleUpgrade(req, socket, head, (ws: WebSocket) => {
@@ -148,9 +162,9 @@ ensurePersistenceTables()
     console.warn(`⚠️ Persistence init warning: ${(err as Error).message}`)
   })
 
-server.listen(config.port, () => {
+server.listen(config.port, config.host, () => {
   console.log(
-    `⚡ Mirro Realtime (${config.instanceId}) listening on ws://localhost:${config.port}`
+    `⚡ Mirro Realtime (${config.instanceId}) listening on ws://${config.host}:${config.port}`
   )
 })
 

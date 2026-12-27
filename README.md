@@ -321,8 +321,98 @@ Open **`http://localhost:5173`** in Chrome!
 
 ---
 
+## Production Deployment Guide (Vercel + Render)
+
+Mirro is ready to deploy on **Vercel** (frontend) + **Render** (backend, realtime server, AI worker, PostgreSQL, and Redis).
+
+> **Note:** `docker-compose.yml` is for **local development and integration testing only**. Vercel deploys `frontend/` directly with Vite.
+
+### A. Push Clean Code to GitHub
+1. Confirm no `.env` or `node_modules/` files are tracked (`git ls-files | grep '\.env$'`).
+2. Push your approved branch to GitHub (`git push origin main`).
+
+### B. Deploy PostgreSQL & Redis (Render)
+1. **Render PostgreSQL** — Create a new PostgreSQL database (same region as your services, e.g., `Singapore` or `Oregon`).
+   - Copy its **Internal Database URL** (used by Backend, Realtime, and AI Worker).
+2. **Render Key Value (Redis)** — Create a Render Key Value / managed Redis instance in the same region (or Upstash Redis if using an external provider).
+   - Copy its **Internal Redis URL** (`redis://...` or `rediss://...`).
+
+### C. Deploy Backend API (Render Web Service)
+- **Root Directory:** `backend`
+- **Build Command:** `npm ci`
+- **Start Command:** `npm start`
+- **Health Check Path:** `/api/health`
+- **Environment Variables:**
+  | Variable | Value |
+  | :--- | :--- |
+  | `NODE_ENV` | `production` |
+  | `DATABASE_URL` | Render PostgreSQL **Internal Database URL** |
+  | `REDIS_URL` | Render Redis **Internal URL** |
+  | `JWT_SECRET` | Strong random secret *(save it — Realtime needs the exact same value)* |
+  | `FRONTEND_URL` | `https://your-app.vercel.app` *(comma-separated if multiple)* |
+  | `SMTP_HOST` / `SMTP_PORT` / `SMTP_USER` / `SMTP_PASSWORD` | Your SMTP credentials |
+  | `ENABLE_EVAL_HOOKS` | `false` *(keep `false` in production)* |
+  | `REALTIME_HTTP_URL` | Optional internal URL of Realtime service *(only if `ENABLE_EVAL_HOOKS=true`)* |
+
+*(Tables are created automatically on startup by `initDatabase()` in `backend/src/db.ts`.)*
+
+### D. Deploy Realtime Yjs Server (Render Web Service)
+- **Root Directory:** `realtime`
+- **Build Command:** `npm ci`
+- **Start Command:** `npm start`
+- **Health Check Path:** `/health`
+- **Environment Variables:**
+  | Variable | Value |
+  | :--- | :--- |
+  | `NODE_ENV` | `production` |
+  | `DATABASE_URL` | Same Render PostgreSQL **Internal Database URL** |
+  | `REDIS_URL` | Same Render Redis **Internal URL** |
+  | `JWT_SECRET` | Exact same `JWT_SECRET` as Backend |
+  | `FRONTEND_URL` | `https://your-app.vercel.app` |
+  | `ENABLE_EVAL_HOOKS` | `false` |
+
+### E. Deploy AI Worker (Render Background Worker)
+- **Root Directory:** `ai-worker`
+- **Build Command:** `npm ci`
+- **Start Command:** `npm start`
+- **Environment Variables:**
+  | Variable | Value |
+  | :--- | :--- |
+  | `NODE_ENV` | `production` |
+  | `DATABASE_URL` | Same Render PostgreSQL **Internal Database URL** |
+  | `REDIS_URL` | Same Render Redis **Internal URL** |
+  | `LLM_PROVIDER` | `gemini` *(or `openai`)* |
+  | `LLM_MODEL` | `gemini-3.5-flash-lite` |
+  | `GEMINI_API_KEY` *(or `LLM_API_KEY`)* | Your real API key *(never expose in Vercel!)* |
+
+### F. Deploy Frontend (Vercel)
+1. Import your GitHub repository in **Vercel**.
+2. Set:
+   - **Root Directory:** `frontend`
+   - **Framework Preset:** `Vite`
+   - **Build Command:** `npm run build`
+   - **Output Directory:** `dist`
+3. Add **Environment Variables** (public only — **no secrets**):
+   - `VITE_API_URL` = `https://<your-backend>.onrender.com/api`
+   - `VITE_REALTIME_URL` = `wss://<your-realtime>.onrender.com`
+4. Deploy! (`frontend/vercel.json` ensures refreshing nested routes like `/boards/12` or `/invitations/...` works without 404.)
+
+### G. Connect Services & Verify
+1. Copy your live Vercel URL (`https://your-app.vercel.app`) back into `FRONTEND_URL` on both **Backend** and **Realtime** on Render, then redeploy them.
+2. Check health endpoints:
+   - `https://<your-backend>.onrender.com/api/health` → `{"status":"ok","database":"connected"}`
+   - `https://<your-realtime>.onrender.com/health` → `{"ok":true,"redisConnected":true}`
+3. Run a full end-to-end check: Register + OTP email → Login → Create workspace & board → Open in 2 browsers for live cursors & sync → Run AI Facilitator → Test Notification Preferences & PNG/SVG/PDF Export → Confirm `POST /api/eval/session` returns `404`.
+
+### Local Full-Stack Docker Compose (Optional)
+```powershell
+docker compose up --build
+```
+Starts **PostgreSQL**, **Redis**, **Backend (`:5000`)**, **Realtime (`:1234`)**, **AI Worker**, and **Frontend (`:5173`)** with persistent volumes and health checks.
+
+---
+
 ## What's Next (Optional)
-- **Docker Compose & Cloud Deployment:** Package all 6 services (PostgreSQL, Redis, Backend, Realtime, AI Worker, Frontend) with `Dockerfile`s and `docker-compose.yml`.
 - **Full Playwright E2E Suite:** Automate browser tests across all user journeys.
 
 ---

@@ -25,7 +25,11 @@ function pickColor(userId) {
 
 function getRealtimeWsUrl() {
   if (import.meta.env.VITE_REALTIME_URL) {
-    return import.meta.env.VITE_REALTIME_URL.replace(/\/+$/, '')
+    return import.meta.env.VITE_REALTIME_URL
+      .trim()
+      .replace(/\/+$/, '')
+      .replace(/^https:\/\//i, 'wss://')
+      .replace(/^http:\/\//i, 'ws://')
   }
   const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
   const host = window.location.hostname || 'localhost'

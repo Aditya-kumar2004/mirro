@@ -28,8 +28,17 @@ const CURSOR_COLORS = [
   '#6E4F3A',
 ]
 
+const needsSsl =
+  process.env.DATABASE_SSL === 'true' ||
+  (process.env.NODE_ENV === 'production' &&
+    Boolean(config.databaseUrl) &&
+    !config.databaseUrl.includes('localhost') &&
+    !config.databaseUrl.includes('127.0.0.1') &&
+    !config.databaseUrl.includes('@postgres:'))
+
 export const pool = new Pool({
   connectionString: config.databaseUrl,
+  ...(needsSsl ? { ssl: { rejectUnauthorized: false } } : {}),
 })
 
 function pickColor(userId: number): string {

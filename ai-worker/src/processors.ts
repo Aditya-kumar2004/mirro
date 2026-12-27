@@ -8,7 +8,18 @@ import {
   summarizeOutputSchema,
 } from './schemas'
 
-export const pool = new Pool({ connectionString: config.databaseUrl })
+const needsSsl =
+  process.env.DATABASE_SSL === 'true' ||
+  (process.env.NODE_ENV === 'production' &&
+    Boolean(config.databaseUrl) &&
+    !config.databaseUrl.includes('localhost') &&
+    !config.databaseUrl.includes('127.0.0.1') &&
+    !config.databaseUrl.includes('@postgres:'))
+
+export const pool = new Pool({
+  connectionString: config.databaseUrl,
+  ...(needsSsl ? { ssl: { rejectUnauthorized: false } } : {}),
+})
 
 interface YjsShapeRecord {
   id: string

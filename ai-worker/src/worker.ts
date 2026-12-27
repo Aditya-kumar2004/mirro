@@ -1,3 +1,4 @@
+import http from 'http'
 import { Job, Worker } from 'bullmq'
 import Redis from 'ioredis'
 import { config } from './config'
@@ -22,10 +23,17 @@ interface AiJobPayload {
 const connection = new Redis(config.redisUrl, {
   maxRetriesPerRequest: null,
   enableReadyCheck: true,
+  retryStrategy: (times: number) => Math.min(times * 500, 5000),
 })
 
+let redisReady = false
 connection.on('ready', () => {
+  redisReady = true
   console.log(`🟥 [ai-worker] Redis connected (${config.llmProvider} / ${config.llmModel})`)
+})
+connection.on('error', (err) => {
+  redisReady = false
+  console.warn(`⚠️ [ai-worker] Redis error: ${err.message}`)
 })
 
 async function updateJobRow(
@@ -157,8 +165,36 @@ worker.on('failed', (job, err) => {
 
 console.log(`🤖 Mirro AI Worker listening on queue "${config.queueName}"`)
 
+// Optional lightweight health server (used in Docker Compose / custom probes)
+const healthPort = Number(process.env.HEALTH_PORT || 0)
+let healthServer: http.Server | null = null
+if (healthPort > 0) {
+  healthServer = http.createServer((req, res) => {
+    if (req.url === '/health') {
+      res.writeHead(redisReady ? 200 : 503, { 'Content-Type': 'application/json' })
+      res.end(
+        JSON.stringify({
+          ok: redisReady,
+          service: 'mirro-ai-worker',
+          queue: config.queueName,
+          redisConnected: redisReady,
+          llmProvider: config.llmProvider,
+          llmModel: config.llmModel,
+        })
+      )
+      return
+    }
+    res.writeHead(404)
+    res.end('Not Found')
+  })
+  healthServer.listen(healthPort, '0.0.0.0', () => {
+    console.log(`🩺 AI Worker health check listening on http://0.0.0.0:${healthPort}/health`)
+  })
+}
+
 async function shutdown() {
   console.log('Shutting down Mirro AI Worker...')
+  if (healthServer) healthServer.close()
   await worker.close()
   await connection.quit()
   await pool.end()

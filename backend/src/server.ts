@@ -1,7 +1,7 @@
 import express from 'express'
 import cors from 'cors'
 import dotenv from 'dotenv'
-import { initDatabase } from './db'
+import { db, initDatabase } from './db'
 import subscribeRouter from './routes/subscribe'
 import authRouter from './routes/auth'
 import workspacesRouter from './routes/workspaces'
@@ -20,20 +20,48 @@ import {
 dotenv.config()
 
 const app = express()
-const PORT = Number(process.env.API_PORT) || 5000
-const FRONTEND_URL = process.env.FRONTEND_URL || 'http://localhost:5173'
+const PORT = Number(process.env.PORT || process.env.API_PORT || 5000)
+const HOST = '0.0.0.0'
+const rawOrigins = process.env.FRONTEND_URL || 'http://localhost:5173'
+const allowedOrigins = rawOrigins
+  .split(',')
+  .map((o) => o.trim().replace(/\/+$/, ''))
+  .filter(Boolean)
 
 app.use(
   cors({
-    origin: FRONTEND_URL,
+    origin: (origin, callback) => {
+      // Allow server-to-server / curl / health checks with no Origin header
+      if (!origin) return callback(null, true)
+      const normalized = origin.replace(/\/+$/, '')
+      if (allowedOrigins.includes(normalized)) {
+        return callback(null, true)
+      }
+      return callback(new Error(`CORS blocked origin: ${origin}`))
+    },
     credentials: true,
   })
 )
 app.use(express.json())
 
-// Health check
-app.get('/api/health', (_req, res) => {
-  res.json({ status: 'ok', service: 'mirro-backend' })
+// Health check (verifies PostgreSQL connectivity for Render health probes)
+app.get('/api/health', async (_req, res) => {
+  try {
+    await db.query('SELECT 1')
+    res.json({
+      status: 'ok',
+      service: 'mirro-backend',
+      database: 'connected',
+      evalHooksEnabled: process.env.ENABLE_EVAL_HOOKS === 'true',
+    })
+  } catch (err) {
+    res.status(503).json({
+      status: 'error',
+      service: 'mirro-backend',
+      database: 'disconnected',
+      message: (err as Error).message,
+    })
+  }
 })
 
 // Subscribe, Auth & Workspaces routes
@@ -62,9 +90,19 @@ app.use('/api', evalRouter)
 async function startServer() {
   try {
     await initDatabase()
-    app.listen(PORT, () => {
-      console.log(`Mirro backend running on http://localhost:${PORT}`)
+    const server = app.listen(PORT, HOST, () => {
+      console.log(`Mirro backend running on http://${HOST}:${PORT}`)
     })
+
+    const shutdown = () => {
+      console.log('Shutting down Mirro backend...')
+      server.close(async () => {
+        await db.end().catch(() => {})
+        process.exit(0)
+      })
+    }
+    process.on('SIGINT', shutdown)
+    process.on('SIGTERM', shutdown)
   } catch (err) {
     console.error('Failed to start server:', err)
     process.exit(1)
